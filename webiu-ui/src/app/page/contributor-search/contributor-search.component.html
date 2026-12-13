@@ -164,8 +164,45 @@
               <option value="title-desc">Title (Z-A)</option>
             </select>
           </div>
+          <div class="filter-dropdown date-filter">
+            <label for="datePreset">Created</label>
+            <select id="datePreset" aria-label="Date range" (change)="onPresetChange($event)">
+              <option value="" [selected]="datePreset === ''">All time</option>
+              <option value="30d" [selected]="datePreset === '30d'">Last 30 days</option>
+              <option value="3m" [selected]="datePreset === '3m'">Last 3 months</option>
+              <option value="6m" [selected]="datePreset === '6m'">Last 6 months</option>
+              <option value="year" [selected]="datePreset === 'year'">This year</option>
+              <option value="custom" [selected]="datePreset === 'custom'">Custom</option>
+            </select>
+          </div>
+          <div class="filter-dropdown date-filter">
+            <label for="dateFrom">From</label>
+            <input id="dateFrom" type="date" class="date-input" [max]="today"
+              [(ngModel)]="dateFrom" (ngModelChange)="onDateChange()" />
+          </div>
+          <div class="filter-dropdown date-filter">
+            <label for="dateTo">To</label>
+            <input id="dateTo" type="date" class="date-input" [max]="today"
+              [(ngModel)]="dateTo" (ngModelChange)="onDateChange()" />
+          </div>
+          @if (dateFrom || dateTo) {
+            <button type="button" class="clear-dates" (click)="clearDates()">Clear dates</button>
+          }
         </div>
       </div>
+      @if (dateError) {
+        <p class="date-error" role="alert">
+          <i class="fas fa-exclamation-triangle"></i>
+          {{ dateError }}
+        </p>
+      }
+      @if (hasDateRange) {
+        <p class="range-summary" aria-live="polite">
+          In this range: {{ rangeSummary.prsOpened }} {{ rangeSummary.prsOpened === 1 ? 'PR' : 'PRs' }} opened,
+          {{ rangeSummary.prsMerged }} merged,
+          {{ rangeSummary.issuesOpened }} {{ rangeSummary.issuesOpened === 1 ? 'issue' : 'issues' }}
+        </p>
+      }
       <!-- Issues List -->
       @if (activeView === 'issues') {
         <div class="items-list">

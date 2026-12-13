@@ -9,6 +9,18 @@ import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { environment } from '../../../environments/environment';
 import { LoadingSpinnerComponent } from '../../shared/loading-spinner/loading-spinner.component';
 
+export type DatePreset = '' | '30d' | '3m' | '6m' | 'year' | 'custom';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Formats a date as YYYY-MM-DD in local time (what <input type="date"> uses). */
+function toIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 @Component({
   selector: 'app-contributor-search',
   standalone: true,
@@ -30,6 +42,11 @@ export class ContributorSearchComponent implements OnInit {
   selectedStatus = '';
   selectedSort = 'updated-desc';
   selectedRepo = '';
+  /** Inclusive date range on created_at, as YYYY-MM-DD (local time). */
+  dateFrom: string | null = null;
+  dateTo: string | null = null;
+  datePreset: DatePreset = '';
+  dateError = '';
   userProfile: {
     login: string;
     avatar_url: string;
@@ -54,10 +71,16 @@ export class ContributorSearchComponent implements OnInit {
     this.route.queryParams
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => {
+        this.dateFrom = this.validDate(params['from']);
+        this.dateTo = this.validDate(params['to']);
+        this.datePreset = this.dateFrom || this.dateTo ? 'custom' : '';
+
         const param = params['username']?.trim();
         if (param && param !== this.username) {
           this.username = param;
           this.fetchUserData();
+        } else if (this.userProfile) {
+          this.applyFilters();
         }
       });
   }
@@ -70,11 +93,111 @@ export class ContributorSearchComponent implements OnInit {
     }
 
     this.router.navigate([], {
-      queryParams: { username: this.username },
+      queryParams: {
+        username: this.username,
+        from: this.dateFrom || null,
+        to: this.dateTo || null,
+      },
       queryParamsHandling: 'merge',
     });
 
     this.fetchUserData();
+  }
+
+  private validDate(value: unknown): string | null {
+    return typeof value === 'string' && ISO_DATE.test(value) ? value : null;
+  }
+
+  /** Today as YYYY-MM-DD, used as the max of the date inputs. */
+  get today(): string {
+    return toIsoDate(new Date());
+  }
+
+  get hasDateRange(): boolean {
+    return !!(this.dateFrom || this.dateTo) && !this.dateError;
+  }
+
+  onPresetChange(event: Event): void {
+    const preset = (event.target as HTMLSelectElement).value as DatePreset;
+    this.datePreset = preset;
+    if (preset === 'custom') {
+      return;
+    }
+
+    const now = new Date();
+    let from: Date | null = null;
+    if (preset === '30d') {
+      from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+    } else if (preset === '3m' || preset === '6m') {
+      const months = preset === '3m' ? 3 : 6;
+      from = new Date(now.getFullYear(), now.getMonth() - months, now.getDate());
+    } else if (preset === 'year') {
+      from = new Date(now.getFullYear(), 0, 1);
+    }
+
+    this.dateFrom = from ? toIsoDate(from) : null;
+    this.dateTo = from ? toIsoDate(now) : null;
+    this.onDatesUpdated();
+  }
+
+  onDateChange(): void {
+    this.dateFrom = this.dateFrom || null;
+    this.dateTo = this.dateTo || null;
+    this.datePreset = this.dateFrom || this.dateTo ? 'custom' : '';
+    this.onDatesUpdated();
+  }
+
+  clearDates(): void {
+    this.dateFrom = null;
+    this.dateTo = null;
+    this.datePreset = '';
+    this.onDatesUpdated();
+  }
+
+  /** Re-filters and keeps the range in the URL so it survives a reload. */
+  private onDatesUpdated(): void {
+    this.applyFilters();
+    this.router.navigate([], {
+      queryParams: { from: this.dateFrom, to: this.dateTo },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
+  /** Keeps items created inside [from 00:00, to 23:59:59.999], local time. */
+  private filterByDate(items: any[]): any[] {
+    this.dateError = '';
+    if (!this.dateFrom && !this.dateTo) {
+      return items;
+    }
+    if (this.dateFrom && this.dateTo && this.dateFrom > this.dateTo) {
+      this.dateError = 'Start date is after end date';
+      return items;
+    }
+
+    const start = this.dateFrom
+      ? new Date(`${this.dateFrom}T00:00:00`).getTime()
+      : -Infinity;
+    const end = this.dateTo
+      ? new Date(`${this.dateTo}T23:59:59.999`).getTime()
+      : Infinity;
+
+    return items.filter((item) => {
+      const created = new Date(item.created_at).getTime();
+      return created >= start && created <= end;
+    });
+  }
+
+  get rangeSummary(): {
+    prsOpened: number;
+    prsMerged: number;
+    issuesOpened: number;
+  } {
+    return {
+      prsOpened: this.filteredPullRequests.length,
+      prsMerged: this.filteredPullRequests.filter((pr) => pr.merged_at).length,
+      issuesOpened: this.filteredIssues.length,
+    };
   }
 
   private async fetchUserData() {
@@ -104,8 +227,7 @@ export class ContributorSearchComponent implements OnInit {
       };
 
       this.extractRepositories();
-      this.filteredIssues = [...this.issues];
-      this.filteredPullRequests = [...this.pullRequests];
+      this.applyFilters();
       this.toastr.success(`Found developer data for ${this.username}`, 'Success');
     } catch (err: any) {
       const msg = err?.userMessage || err?.error?.message || 'Failed to fetch contributor data. Please check the username and try again.';
@@ -165,6 +287,10 @@ export class ContributorSearchComponent implements OnInit {
       filteredIssues = []; // Issues cannot be drafts (usually)
       filteredPRs = filteredPRs.filter((pr) => pr.draft);
     }
+
+    // Filter by date range (created_at)
+    filteredIssues = this.filterByDate(filteredIssues);
+    filteredPRs = this.filterByDate(filteredPRs);
 
     // Apply sorting
     this.filteredIssues = this.sortItems(filteredIssues, this.selectedSort);

@@ -51,7 +51,7 @@
 | :--- | :--- |
 | **Project Dashboard** | Browse all repositories with real-time stats (stars, forks, languages, open issues, and PR counts). |
 | **Contributor Leaderboards** | View aggregated contribution statistics across all repositories in the organization. |
-| **Contributor Search** | Query by GitHub username to view individual issues and pull requests inside the organization. |
+| **Contributor Search** | Query by GitHub username to view individual issues and pull requests inside the organization, filtered by repository, status and date range (with a summary for the range). |
 | **GSoC CMS & Explorer** | Manage GSoC programs, draft/publish project ideas, and map mentors dynamically from the admin panel. |
 | **Admin Settings Panel** | Update the active GSoC year, site title, description, and toggle maintenance mode dynamically. |
 | **Secure Admin Login** | Credentials-based administrator login secured with HttpOnly cookies and JWT sessions. |
