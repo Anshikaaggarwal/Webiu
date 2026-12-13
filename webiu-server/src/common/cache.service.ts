@@ -13,6 +13,12 @@ export class CacheService implements OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
   private cache = new Map<string, CacheEntry<unknown>>();
   private readonly defaultTtl: number;
+  /**
+   * How long an expired entry is kept before the background sweep removes it.
+   * GithubService falls back to expired entries (and reuses their ETags) when
+   * GitHub fails or is rate limited, so they must outlive their TTL.
+   */
+  private readonly staleGraceMs: number;
   private readonly maxLimit = 1000;
   private readonly sweepInterval: NodeJS.Timeout;
 
@@ -29,6 +35,13 @@ export class CacheService implements OnModuleDestroy {
     } else {
       this.defaultTtl = 300;
     }
+
+    const rawGrace = this.configService.get<string>(
+      'CACHE_STALE_GRACE_SECONDS',
+    );
+    const parsedGrace = parseInt(rawGrace, 10);
+    this.staleGraceMs =
+      (!isNaN(parsedGrace) && parsedGrace >= 0 ? parsedGrace : 86400) * 1000;
 
     // Set up a background sweep every 60 seconds to purge expired entries
     this.sweepInterval = setInterval(() => {
@@ -49,7 +62,7 @@ export class CacheService implements OnModuleDestroy {
     const now = Date.now();
     let purgedCount = 0;
     for (const [key, entry] of this.cache.entries()) {
-      if (now > entry.expiresAt) {
+      if (now > entry.expiresAt + this.staleGraceMs) {
         this.cache.delete(key);
         purgedCount++;
       }

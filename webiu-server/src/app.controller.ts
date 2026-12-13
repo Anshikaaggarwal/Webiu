@@ -1,9 +1,13 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { GithubService } from './github/github.service';
 
 @Controller()
 export class AppController {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly githubService: GithubService,
+  ) {}
 
   @Get()
   getRoot() {
@@ -22,6 +26,8 @@ export class AppController {
       status: 'ok',
       timestamp: new Date().toISOString(),
       environment: this.configService.get<string>('NODE_ENV', 'development'),
+      // Read from headers GitHub already sent; this makes no API call.
+      github: this.githubService.getRateLimitStatus(),
     };
   }
 

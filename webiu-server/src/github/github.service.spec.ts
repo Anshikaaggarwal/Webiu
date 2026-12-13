@@ -3,11 +3,16 @@ import { ConfigService } from '@nestjs/config';
 import { GithubService } from './github.service';
 import { CacheService } from '../common/cache.service';
 import axios, { AxiosError } from 'axios';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
-function createAxiosError(message: string, status: number): AxiosError {
+function createAxiosError(
+  message: string,
+  status: number,
+  headers: Record<string, string> = {},
+): AxiosError {
   const err = Object.create(AxiosError.prototype) as AxiosError;
   err.message = message;
   err.name = 'AxiosError';
@@ -15,7 +20,7 @@ function createAxiosError(message: string, status: number): AxiosError {
     status,
     data: {},
     statusText: '',
-    headers: {},
+    headers,
     config: {},
   } as any;
   err.isAxiosError = true;
@@ -311,6 +316,118 @@ describe('GithubService', () => {
       const result2 = await service.getUserFollowersAndFollowing('TestUser');
       expect(result2).toEqual({ followers: 123, following: 456 });
       expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('rate limits', () => {
+    const inOneHour = () => String(Math.floor(Date.now() / 1000) + 3600);
+    const rateHeaders = (remaining: string, resource = 'core') => ({
+      'x-ratelimit-limit': resource === 'search' ? '30' : '5000',
+      'x-ratelimit-remaining': remaining,
+      'x-ratelimit-reset': inOneHour(),
+      'x-ratelimit-resource': resource,
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('should report the latest rate-limit headers', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { name: 'Webiu' },
+        headers: rateHeaders('4210'),
+      });
+
+      await service.getRepo('Webiu');
+
+      const status = service.getRateLimitStatus();
+      expect(status.limited).toBe(false);
+      expect(status.resources.core).toEqual(
+        expect.objectContaining({
+          limit: 5000,
+          remaining: 4210,
+          limited: false,
+        }),
+      );
+    });
+
+    it('should not hold the request open when the limit is exhausted', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { name: 'Webiu' },
+        headers: rateHeaders('0'),
+      });
+
+      const started = Date.now();
+      await expect(service.getRepo('Webiu')).resolves.toEqual({
+        name: 'Webiu',
+      });
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(service.getRateLimitStatus().limited).toBe(true);
+    });
+
+    it('should serve the expired cached entry while rate limited, without calling GitHub', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { name: 'Webiu' },
+        headers: rateHeaders('0'),
+      });
+      await service.getRepo('Webiu');
+
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now + 400_000); // past the 300 s TTL
+
+      await expect(service.getRepo('Webiu')).resolves.toEqual({
+        name: 'Webiu',
+      });
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('should fail fast with 503 while rate limited and nothing is cached', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { name: 'Webiu' },
+        headers: rateHeaders('0'),
+      });
+      await service.getRepo('Webiu');
+
+      await expect(service.getRepo('RayZed')).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not wait for a reset an hour away after a 403', async () => {
+      mockedAxios.get.mockRejectedValueOnce(
+        createAxiosError('rate limited', 403, rateHeaders('0')),
+      );
+
+      const started = Date.now();
+      await expect(service.getRepo('Webiu')).rejects.toBeInstanceOf(AxiosError);
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+      expect(service.getRateLimitStatus().resources.core.limited).toBe(true);
+    });
+
+    it('should keep the search and core buckets separate', async () => {
+      mockedAxios.get
+        .mockRejectedValueOnce(
+          createAxiosError('rate limited', 403, rateHeaders('0', 'search')),
+        )
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { name: 'Webiu' },
+          headers: rateHeaders('4000'),
+        });
+
+      await expect(service.searchUserIssues('someone')).rejects.toBeDefined();
+      await expect(service.getRepo('Webiu')).resolves.toEqual({
+        name: 'Webiu',
+      });
+
+      const status = service.getRateLimitStatus();
+      expect(status.resources.search.limited).toBe(true);
+      expect(status.resources.core.limited).toBe(false);
+      expect(status.limited).toBe(true);
     });
   });
 });

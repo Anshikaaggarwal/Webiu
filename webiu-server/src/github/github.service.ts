@@ -2,6 +2,7 @@ import {
   Injectable,
   Logger,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CacheService } from '../common/cache.service';
@@ -27,12 +28,41 @@ export interface GithubRepo {
 
 const CACHE_TTL = 300; // 5 minutes
 
+/**
+ * Longest we are willing to hold an incoming request open while waiting
+ * for GitHub to accept requests again. Anything longer fails fast and lets
+ * the caller serve cached data instead.
+ */
+const MAX_RETRY_WAIT_MS = 10_000;
+
+export interface RateLimitBucket {
+  limit: number | null;
+  remaining: number | null;
+  /** Epoch milliseconds when the bucket resets. */
+  resetAt: number | null;
+}
+
+export interface RateLimitStatus {
+  limited: boolean;
+  resources: Record<
+    string,
+    {
+      limit: number | null;
+      remaining: number | null;
+      resetAt: string | null;
+      limited: boolean;
+    }
+  >;
+}
+
 @Injectable()
 export class GithubService {
   private readonly logger = new Logger(GithubService.name);
   private readonly baseUrl = 'https://api.github.com';
   private readonly accessToken: string;
   private readonly orgName: string;
+  /** Latest rate-limit headers seen from GitHub, per resource (core, search, ...). */
+  private readonly rateLimits = new Map<string, RateLimitBucket>();
 
   constructor(
     private configService: ConfigService,
@@ -53,11 +83,83 @@ export class GithubService {
     return this.orgName;
   }
 
+  /** GitHub keeps separate rate-limit buckets for search and everything else. */
+  private resourceForUrl(url: string): string {
+    return url.includes('/search/') ? 'search' : 'core';
+  }
+
+  private recordRateLimit(headers: any, fallbackResource: string): void {
+    if (!headers) return;
+    const remaining = headers['x-ratelimit-remaining'];
+    if (remaining === undefined) return;
+
+    const resource = String(
+      headers['x-ratelimit-resource'] || fallbackResource,
+    );
+    const limit = headers['x-ratelimit-limit'];
+    const reset = headers['x-ratelimit-reset'];
+
+    this.rateLimits.set(resource, {
+      limit: limit !== undefined ? parseInt(String(limit), 10) : null,
+      remaining: parseInt(String(remaining), 10),
+      resetAt: reset !== undefined ? parseInt(String(reset), 10) * 1000 : null,
+    });
+  }
+
+  private markRateLimited(resource: string, resetAt: number): void {
+    const bucket = this.rateLimits.get(resource);
+    this.rateLimits.set(resource, {
+      limit: bucket?.limit ?? null,
+      remaining: 0,
+      resetAt,
+    });
+  }
+
+  /** Epoch ms until which the bucket for this URL is exhausted, or null. */
+  private rateLimitedUntil(url: string): number | null {
+    const bucket = this.rateLimits.get(this.resourceForUrl(url));
+    if (
+      bucket &&
+      bucket.remaining === 0 &&
+      bucket.resetAt !== null &&
+      bucket.resetAt > Date.now()
+    ) {
+      return bucket.resetAt;
+    }
+    return null;
+  }
+
+  /** Rate-limit state from the most recent GitHub responses, for /health. */
+  getRateLimitStatus(): RateLimitStatus {
+    const now = Date.now();
+    const resources: RateLimitStatus['resources'] = {};
+    for (const [name, bucket] of this.rateLimits.entries()) {
+      const limited =
+        bucket.remaining === 0 &&
+        bucket.resetAt !== null &&
+        bucket.resetAt > now;
+      resources[name] = {
+        limit: bucket.limit,
+        remaining: bucket.remaining,
+        resetAt:
+          bucket.resetAt !== null
+            ? new Date(bucket.resetAt).toISOString()
+            : null,
+        limited,
+      };
+    }
+    return {
+      limited: Object.values(resources).some((r) => r.limited),
+      resources,
+    };
+  }
+
   private async getWithRetry<T = any>(
     url: string,
     config: any = {},
   ): Promise<import('axios').AxiosResponse<T>> {
     const maxRetries = 3;
+    const resource = this.resourceForUrl(url);
     let attempt = 0;
 
     while (attempt < maxRetries) {
@@ -70,46 +172,40 @@ export class GithubService {
           },
         });
 
-        const remaining = response.headers
-          ? response.headers['x-ratelimit-remaining']
-          : undefined;
-        if (remaining && parseInt(String(remaining), 10) === 0) {
-          const resetTime = response.headers
-            ? response.headers['x-ratelimit-reset']
-            : undefined;
-          if (resetTime) {
-            const waitTimeMs =
-              parseInt(String(resetTime), 10) * 1000 - Date.now();
-            if (waitTimeMs > 0) {
-              this.logger.warn(
-                `GitHub API limit exhausted. Proactively backing off for ${Math.ceil(
-                  waitTimeMs / 1000,
-                )} seconds.`,
-              );
-              await new Promise((resolve) =>
-                setTimeout(resolve, waitTimeMs + 1000),
-              );
-            }
-          }
-        }
-
+        // Only record the limit here. Sleeping until the reset (up to an
+        // hour) inside an incoming request is worse than failing fast: the
+        // next call sees the exhausted bucket and is served from cache.
+        this.recordRateLimit(response.headers, resource);
         return response;
       } catch (error) {
         attempt++;
         const axiosError = error as AxiosError;
         const status = axiosError.response?.status;
+        const resHeaders: any = axiosError.response?.headers || {};
+        this.recordRateLimit(resHeaders, resource);
 
         if (status === 403 || status === 429) {
-          const resHeaders = axiosError.response?.headers || {};
           const retryAfter = resHeaders['retry-after'];
           const resetTime = resHeaders['x-ratelimit-reset'];
+          const exhausted =
+            String(resHeaders['x-ratelimit-remaining'] ?? '') === '0';
 
           let delayMs = 1000 * Math.pow(2, attempt);
-
           if (retryAfter) {
             delayMs = parseInt(String(retryAfter), 10) * 1000;
-          } else if (resetTime) {
+          } else if (exhausted && resetTime) {
+            // A plain 403 (e.g. missing permissions) also carries the reset
+            // header, so only wait for it when the bucket is really empty.
             delayMs = parseInt(String(resetTime), 10) * 1000 - Date.now();
+          }
+
+          if (delayMs > MAX_RETRY_WAIT_MS) {
+            this.markRateLimited(resource, Date.now() + delayMs);
+            this.logger.warn(
+              `GitHub API rate limit hit (status ${status}) for ${resource}; ` +
+                `not retrying, resets in ${Math.ceil(delayMs / 1000)}s.`,
+            );
+            throw error;
           }
 
           if (delayMs > 0 && attempt < maxRetries) {
@@ -145,6 +241,18 @@ export class GithubService {
 
     if (rawEntry && Date.now() <= rawEntry.expiresAt) {
       return rawEntry.data;
+    }
+
+    const limitedUntil = this.rateLimitedUntil(url);
+    if (limitedUntil !== null) {
+      if (rawEntry) {
+        return rawEntry.data;
+      }
+      throw new ServiceUnavailableException(
+        `GitHub API rate limit exceeded, try again after ${new Date(
+          limitedUntil,
+        ).toISOString()}`,
+      );
     }
 
     const etag = rawEntry?.etag;

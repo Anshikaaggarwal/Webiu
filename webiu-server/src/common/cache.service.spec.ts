@@ -228,4 +228,58 @@ describe('CacheService', () => {
       jest.useRealTimers();
     });
   });
+
+  describe('background sweep', () => {
+    afterEach(() => jest.useRealTimers());
+
+    const sweep = (svc: CacheService) => (svc as any).sweepExpired();
+
+    it('should keep expired entries during the stale grace period', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(0);
+      const svc = new CacheService({
+        get: jest.fn((key: string) =>
+          key === 'CACHE_STALE_GRACE_SECONDS' ? '3600' : undefined,
+        ),
+      } as any);
+
+      svc.set('key', 'value', 10, '"etag-v1"');
+      jest.setSystemTime(10_000 + 30 * 60 * 1000); // expired 30 min ago
+      sweep(svc);
+
+      expect(svc.getRawEntry('key')?.data).toBe('value');
+      expect(svc.getRawEntry('key')?.etag).toBe('"etag-v1"');
+    });
+
+    it('should purge entries once the grace period has passed', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(0);
+      const svc = new CacheService({
+        get: jest.fn((key: string) =>
+          key === 'CACHE_STALE_GRACE_SECONDS' ? '3600' : undefined,
+        ),
+      } as any);
+
+      svc.set('key', 'value', 10);
+      jest.setSystemTime(10_000 + 3600 * 1000 + 1);
+      sweep(svc);
+
+      expect(svc.getRawEntry('key')).toBeUndefined();
+    });
+
+    it('should default to a 24h grace period', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(0);
+      const svc = new CacheService(mockConfig());
+
+      svc.set('key', 'value', 10);
+      jest.setSystemTime(10_000 + 23 * 3600 * 1000);
+      sweep(svc);
+      expect(svc.getRawEntry('key')).toBeDefined();
+
+      jest.setSystemTime(10_000 + 24 * 3600 * 1000 + 1);
+      sweep(svc);
+      expect(svc.getRawEntry('key')).toBeUndefined();
+    });
+  });
 });

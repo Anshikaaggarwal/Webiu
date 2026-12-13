@@ -665,9 +665,27 @@ These routes gather statistics and compute rankings and datasets to power the ad
   {
     "status": "ok",
     "timestamp": "2026-06-19T17:15:32Z",
-    "environment": "production"
+    "environment": "production",
+    "github": {
+      "limited": false,
+      "resources": {
+        "core": {
+          "limit": 5000,
+          "remaining": 4210,
+          "resetAt": "2026-06-19T17:42:10.000Z",
+          "limited": false
+        },
+        "search": {
+          "limit": 30,
+          "remaining": 0,
+          "resetAt": "2026-06-19T17:16:00.000Z",
+          "limited": true
+        }
+      }
+    }
   }
   ```
+* **`github`**: rate-limit state taken from the headers of the most recent GitHub responses (no extra API call is made). A resource only appears once a request to it has been made since the server started. `limited` is `true` while that bucket is exhausted. During that time, endpoints are served from the last cached response (kept for `CACHE_STALE_GRACE_SECONDS`, default 24 h, after it expires) or return `503` if nothing is cached.
 
 ### `GET /ready`
 * **Access**: Public
