@@ -103,8 +103,21 @@ export class ProjectController {
 }
 
 @Controller('api/v1/issues')
+@Throttle({ default: { ttl: 60000, limit: 20 } })
 export class IssuesController {
   constructor(private projectService: ProjectService) {}
+
+  /**
+   * GET /api/v1/issues/unanswered?days=7
+   * Open issues across the org with no comments, older than `days` (1-90,
+   * default 7), oldest first.
+   */
+  @Get('unanswered')
+  @Header('Cache-Control', 'public, max-age=300')
+  async getUnansweredIssues(@Query('days') days: string = '7') {
+    const daysNum = Math.min(90, Math.max(1, parseInt(days, 10) || 7));
+    return this.projectService.getUnansweredIssues(daysNum);
+  }
 
   @Get('issuesAndPr')
   @Header('Cache-Control', 'public, max-age=300')

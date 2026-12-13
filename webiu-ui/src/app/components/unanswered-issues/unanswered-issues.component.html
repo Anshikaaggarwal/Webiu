@@ -1,0 +1,85 @@
+<section class="unanswered">
+  <div class="section-header">
+    <span class="accent-line"></span>
+    <h2 class="section-title">Issues Waiting for a Reply</h2>
+    <p class="section-subtitle">
+      Open issues across our repositories that nobody has commented on yet.
+      A first response goes a long way for a new contributor.
+    </p>
+  </div>
+
+  <div class="unanswered__controls">
+    <label class="unanswered__label" for="unanswered-days">Waiting longer than</label>
+    <select
+      id="unanswered-days"
+      class="unanswered__select"
+      [value]="days"
+      (change)="onDaysChange($event)"
+    >
+      @for (option of dayOptions; track option) {
+        <option [value]="option">{{ option }} days</option>
+      }
+    </select>
+  </div>
+
+  @if (loading) {
+    <p class="unanswered__status">Loading issues...</p>
+  } @else if (error) {
+    <p class="unanswered__status unanswered__status--error">
+      Couldn't load issues right now.
+      <a [href]="githubSearchUrl" target="_blank" rel="noopener noreferrer"
+        >Search on GitHub instead</a
+      >
+    </p>
+  } @else if (groups.length === 0) {
+    <p class="unanswered__status">
+      Every issue older than {{ days }} days has had a reply.
+    </p>
+  } @else {
+    <p class="unanswered__summary">
+      {{ total }} {{ total === 1 ? 'issue' : 'issues' }} waiting in
+      {{ groups.length }} {{ groups.length === 1 ? 'repository' : 'repositories' }}
+      @if (total > shown) {
+        <span>(showing the {{ shown }} oldest)</span>
+      }
+    </p>
+
+    <div class="unanswered__groups">
+      @for (group of groups; track group.repo) {
+        <div class="unanswered__group card">
+          <h3 class="unanswered__repo">
+            {{ group.repo }}
+            <span class="tag">{{ group.issues.length }}</span>
+          </h3>
+          <ul class="unanswered__list">
+            @for (issue of group.issues; track issue.url) {
+              <li class="unanswered__item">
+                <a
+                  class="unanswered__title"
+                  [href]="issue.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >{{ issue.title }}</a
+                >
+                <div class="unanswered__meta">
+                  <span>#{{ issue.number }}</span>
+                  @if (issue.author) {
+                    <span>by {{ issue.author }}</span>
+                  }
+                  <span class="unanswered__age">waiting {{ formatAge(issue.ageDays) }}</span>
+                  @for (label of issue.labels; track label.name) {
+                    <span
+                      class="unanswered__label-chip"
+                      [style.border-color]="'#' + label.color"
+                      >{{ label.name }}</span
+                    >
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+  }
+</section>

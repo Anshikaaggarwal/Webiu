@@ -23,6 +23,7 @@ All responses are formatted in JSON. Endpoints are divided into public clientsid
    * [GET /api/v1/projects/:name/contributors](#get-apiv1projectsnamecontributors)
    * [POST /api/v1/projects/sync](#post-apiv1projectssync)
    * [GET /api/v1/issues/issuesAndPr](#get-apiv1issuesissuesandpr)
+   * [GET /api/v1/issues/unanswered](#get-apiv1issuesunanswered)
 3. [Contributor Endpoints](#3-contributor-endpoints)
    * [GET /api/v1/contributor/contributors](#get-apiv1contributorcontributors)
    * [GET /api/v1/contributor/issues/:username](#get-apiv1contributorissuesusername)
@@ -227,6 +228,33 @@ These endpoints serve data regarding GitHub repositories, backed by the PostgreS
     "pullRequests": 3
   }
   ```
+
+### `GET /api/v1/issues/unanswered`
+* **Access**: Public (rate limited to 20 requests/min per client)
+* **Purpose**: Open issues across the organization that have no comments and are older than `days`, oldest first. It's one GitHub search (`user:<org> is:issue is:open archived:false comments:0 created:<cutoff`), cached for 5 minutes.
+* **Query Parameters**:
+  * `days` (optional, default `7`): minimum age in days. Values are clamped to `1`–`90`, and a non-numeric value falls back to `7`.
+* **Success Response (200 OK)**:
+  ```json
+  {
+    "days": 7,
+    "total": 2,
+    "issues": [
+      {
+        "title": "Docs link is broken",
+        "url": "https://github.com/c2siorg/Webiu/issues/12",
+        "number": 12,
+        "repo": "Webiu",
+        "author": "newcomer",
+        "labels": [{ "name": "bug", "color": "d73a4a" }],
+        "createdAt": "2026-10-01T09:12:44Z",
+        "ageDays": 73
+      }
+    ]
+  }
+  ```
+* **Notes**: `total` is GitHub's total match count. `issues` holds at most the 100 oldest, so `total` can be larger than `issues.length`.
+* **Error Response (500)**: `{ "statusCode": 500, "message": "Failed to fetch unanswered issues" }`
 
 ---
 

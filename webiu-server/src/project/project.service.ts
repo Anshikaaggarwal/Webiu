@@ -13,6 +13,24 @@ import { AxiosError } from 'axios';
 const CACHE_TTL = 300; // 5 minutes
 const INSIGHTS_CACHE_TTL = 3600; // 1 hour
 
+export interface UnansweredIssue {
+  title: string;
+  url: string;
+  number: number;
+  repo: string;
+  author: string | null;
+  labels: { name: string; color: string }[];
+  createdAt: string;
+  ageDays: number;
+}
+
+export interface UnansweredIssuesResponse {
+  days: number;
+  /** Total matches on GitHub; `issues` holds at most the 100 oldest. */
+  total: number;
+  issues: UnansweredIssue[];
+}
+
 export interface GithubRepo {
   name: string;
   description?: string;
@@ -127,6 +145,52 @@ export class ProjectService {
         error.response?.data || error.message,
       );
       throw new InternalServerErrorException('Failed to fetch issues and PRs');
+    }
+  }
+
+  /**
+   * Open issues with no comments that are older than `days`, oldest first.
+   * `days` is expected to be validated by the controller (1-90).
+   */
+  async getUnansweredIssues(days: number): Promise<UnansweredIssuesResponse> {
+    const cacheKey = `unanswered_issues_list_${days}`;
+    const cached = this.cacheService.get<UnansweredIssuesResponse>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const { total_count, items } =
+        await this.githubService.searchUnansweredIssues(days);
+      const now = Date.now();
+
+      const issues: UnansweredIssue[] = items.map((item) => ({
+        title: item.title,
+        url: item.html_url,
+        number: item.number,
+        repo: String(item.repository_url || '')
+          .split('/')
+          .pop(),
+        author: item.user?.login ?? null,
+        labels: (item.labels || []).map((label) => ({
+          name: label.name,
+          color: label.color,
+        })),
+        createdAt: item.created_at,
+        ageDays: Math.floor(
+          (now - new Date(item.created_at).getTime()) / (24 * 60 * 60 * 1000),
+        ),
+      }));
+
+      const result = { days, total: total_count, issues };
+      this.cacheService.set(cacheKey, result, CACHE_TTL);
+      return result;
+    } catch (error) {
+      this.logger.error(
+        'Error fetching unanswered issues:',
+        error.response?.data || error.message,
+      );
+      throw new InternalServerErrorException(
+        'Failed to fetch unanswered issues',
+      );
     }
   }
 

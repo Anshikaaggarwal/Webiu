@@ -52,6 +52,7 @@
 | **Project Dashboard** | Browse all repositories with real-time stats (stars, forks, languages, open issues, and PR counts). |
 | **Contributor Leaderboards** | View aggregated contribution statistics across all repositories in the organization. |
 | **Contributor Search** | Query by GitHub username to view individual issues and pull requests inside the organization. |
+| **Issues Waiting for a Reply** | The Community page lists open issues across the org that nobody has commented on yet, grouped by repository, oldest first. |
 | **GSoC CMS & Explorer** | Manage GSoC programs, draft/publish project ideas, and map mentors dynamically from the admin panel. |
 | **Admin Settings Panel** | Update the active GSoC year, site title, description, and toggle maintenance mode dynamically. |
 | **Secure Admin Login** | Credentials-based administrator login secured with HttpOnly cookies and JWT sessions. |
@@ -239,6 +240,7 @@ A quick overview of key REST routes:
 | `GET` | `/api/v1/projects` | Public | Get cached list of org repositories |
 | `GET` | `/api/v1/contributor/contributors` | Public | Retrieve contributor leaderboard data |
 | `GET` | `/api/v1/contributor/stats/:username` | Public | Fetch contributor's issues and PR stats |
+| `GET` | `/api/v1/issues/unanswered?days=7` | Public | Open issues with no comments, older than `days` |
 | `POST` | `/api/v1/github-webhook` | GitHub | GitHub Webhook event receiver |
 | `GET` | `/gsoc/current` | Public | Fetch current GSoC year details |
 | `GET` | `/gsoc/current/ideas` | Public | Get active GSoC project ideas |

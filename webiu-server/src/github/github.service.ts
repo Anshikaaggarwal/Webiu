@@ -627,4 +627,29 @@ export class GithubService {
     this.cacheService.set(cacheKey, repos);
     return repos;
   }
+
+  /**
+   * Open issues across the org that nobody has commented on and that are
+   * older than `olderThanDays`, oldest first. One Search API call (the
+   * first 100 results); `total_count` tells the caller if there are more.
+   */
+  async searchUnansweredIssues(
+    olderThanDays: number,
+  ): Promise<{ total_count: number; items: any[] }> {
+    const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const q = `user:${this.orgName} is:issue is:open archived:false comments:0 created:<${cutoff}`;
+    const url = `${this.baseUrl}/search/issues?q=${encodeURIComponent(q)}&sort=created&order=asc&per_page=100`;
+
+    const data = await this.githubGet<any>(
+      url,
+      CACHE_TTL,
+      `unanswered_issues:${this.orgName}:${cutoff}`,
+    );
+    return {
+      total_count: data?.total_count ?? 0,
+      items: data?.items ?? [],
+    };
+  }
 }

@@ -313,4 +313,45 @@ describe('GithubService', () => {
       expect(mockedAxios.get).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('searchUnansweredIssues', () => {
+    const queryFromLastCall = () =>
+      new URL(mockedAxios.get.mock.calls.at(-1)[0] as string).searchParams.get(
+        'q',
+      );
+
+    it('should search open, uncommented issues older than the cutoff, oldest first', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      jest.setSystemTime(new Date('2026-12-13T10:00:00Z'));
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { total_count: 1, items: [{ number: 1 }] },
+        headers: {},
+      });
+
+      const result = await service.searchUnansweredIssues(7);
+      jest.useRealTimers();
+
+      expect(queryFromLastCall()).toBe(
+        'user:c2siorg is:issue is:open archived:false comments:0 created:<2026-12-06',
+      );
+      const url = new URL(mockedAxios.get.mock.calls.at(-1)[0] as string);
+      expect(url.searchParams.get('sort')).toBe('created');
+      expect(url.searchParams.get('order')).toBe('asc');
+      expect(result).toEqual({ total_count: 1, items: [{ number: 1 }] });
+    });
+
+    it('should return an empty list when GitHub returns no items', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: {},
+        headers: {},
+      });
+
+      await expect(service.searchUnansweredIssues(30)).resolves.toEqual({
+        total_count: 0,
+        items: [],
+      });
+    });
+  });
 });

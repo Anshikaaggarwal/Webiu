@@ -22,6 +22,7 @@ describe('ProjectService', () => {
     getRepoIssues: jest.fn(),
     getRepo: jest.fn(),
     getRepoLanguages: jest.fn(),
+    searchUnansweredIssues: jest.fn(),
   };
 
   const mockGithubGraphqlService = {
@@ -112,6 +113,68 @@ describe('ProjectService', () => {
       );
 
       await expect(service.getAllProjects(1, 10)).rejects.toThrow(
+        InternalServerErrorException,
+      );
+    });
+  });
+
+  describe('getUnansweredIssues', () => {
+    const rawIssue = {
+      title: 'Docs link is broken',
+      html_url: 'https://github.com/c2siorg/Webiu/issues/12',
+      number: 12,
+      repository_url: 'https://api.github.com/repos/c2siorg/Webiu',
+      user: { login: 'newcomer' },
+      labels: [{ name: 'bug', color: 'd73a4a', id: 1, default: true }],
+      created_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      body: 'long body that should not be returned',
+      comments: 0,
+    };
+
+    it('should map search results to a trimmed payload', async () => {
+      mockGithubService.searchUnansweredIssues.mockResolvedValue({
+        total_count: 1,
+        items: [rawIssue],
+      });
+
+      const result = await service.getUnansweredIssues(7);
+
+      expect(mockGithubService.searchUnansweredIssues).toHaveBeenCalledWith(7);
+      expect(result.days).toBe(7);
+      expect(result.total).toBe(1);
+      expect(result.issues).toEqual([
+        {
+          title: 'Docs link is broken',
+          url: 'https://github.com/c2siorg/Webiu/issues/12',
+          number: 12,
+          repo: 'Webiu',
+          author: 'newcomer',
+          labels: [{ name: 'bug', color: 'd73a4a' }],
+          createdAt: rawIssue.created_at,
+          ageDays: 10,
+        },
+      ]);
+    });
+
+    it('should cache per number of days', async () => {
+      mockGithubService.searchUnansweredIssues.mockResolvedValue({
+        total_count: 0,
+        items: [],
+      });
+
+      await service.getUnansweredIssues(7);
+      await service.getUnansweredIssues(7);
+      await service.getUnansweredIssues(30);
+
+      expect(mockGithubService.searchUnansweredIssues).toHaveBeenCalledTimes(2);
+    });
+
+    it('should throw InternalServerErrorException when GitHub fails', async () => {
+      mockGithubService.searchUnansweredIssues.mockRejectedValue(
+        new Error('boom'),
+      );
+
+      await expect(service.getUnansweredIssues(7)).rejects.toThrow(
         InternalServerErrorException,
       );
     });

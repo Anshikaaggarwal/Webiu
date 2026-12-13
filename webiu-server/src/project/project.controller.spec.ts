@@ -113,6 +113,7 @@ describe('IssuesController', () => {
   const mockProjectService = {
     getAllProjects: jest.fn(),
     getIssuesAndPr: jest.fn(),
+    getUnansweredIssues: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -143,6 +144,29 @@ describe('IssuesController', () => {
       expect(mockProjectService.getIssuesAndPr).toHaveBeenCalledWith(
         'c2siorg',
         'repo1',
+      );
+    });
+  });
+
+  describe('getUnansweredIssues', () => {
+    it.each([
+      [undefined, 7],
+      ['14', 14],
+      ['0', 7],
+      ['-5', 1],
+      ['500', 90],
+      ['abc', 7],
+    ])('days=%s should be passed on as %d', async (days, expected) => {
+      mockProjectService.getUnansweredIssues.mockResolvedValue({
+        days: expected,
+        total: 0,
+        issues: [],
+      });
+
+      await controller.getUnansweredIssues(days as any);
+
+      expect(mockProjectService.getUnansweredIssues).toHaveBeenCalledWith(
+        expected,
       );
     });
   });

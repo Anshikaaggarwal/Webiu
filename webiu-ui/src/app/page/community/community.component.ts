@@ -8,6 +8,7 @@ import { environment } from '../../../environments/environment';
 import { RouterModule } from '@angular/router';
 import { CommunityMascotComponent } from '../../components/community-mascot/community-mascot.component';
 import { RevealOnScrollDirective } from '../../shared/reveal-on-scroll.directive';
+import { UnansweredIssuesComponent } from '../../components/unanswered-issues/unanswered-issues.component';
 
 
 @Component({
@@ -18,6 +19,7 @@ import { RevealOnScrollDirective } from '../../shared/reveal-on-scroll.directive
     RouterModule,
     CommunityMascotComponent,
     RevealOnScrollDirective,
+    UnansweredIssuesComponent,
   ],
   templateUrl: './community.component.html',
   styleUrls: ['./community.component.scss'],

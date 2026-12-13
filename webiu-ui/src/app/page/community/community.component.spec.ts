@@ -22,4 +22,10 @@ describe('CommunityComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('should show the issues waiting for a reply section', () => {
+    expect(
+      fixture.nativeElement.querySelector('app-unanswered-issues'),
+    ).toBeTruthy();
+  });
 });
